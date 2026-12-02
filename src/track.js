@@ -1,4 +1,6 @@
 // Stage generation: a point-to-point gravel road over procedural desert terrain.
+// Best times are tied to what a seed builds here: if a change moves the road or its split
+// points, bump STAGE_GEN_VERSION in records.js so old records stop counting.
 import * as THREE from 'three';
 import { mulberry32, createNoise2D, fbm, smoothstep, lerp, clamp } from './noise.js';
 
