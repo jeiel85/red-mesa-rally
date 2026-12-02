@@ -184,8 +184,10 @@ export class Rival {
     this.heading += this.looseW * dt;
     this.pos.x += this.looseVel.x * dt;
     this.pos.z += this.looseVel.z * dt;
-    // keep s/offset/v current: following cars read them to plan around this one
-    this.projectOnRoad();
+    // keep s/offset/v current: following cars read them to plan around this one. Search only
+    // as far along the road as the car can have slid this frame, so a car sliding wide in a
+    // hairpin keeps its own leg instead of snapping to the other one when that is closer.
+    this.projectOnRoad(Math.ceil((speed * dt) / st.step) + 4);
     // a car can slide across the line too
     this.checkFinish(ctx.running, ctx.raceTime);
     if (this.looseTimer > 1.3 && (Math.abs(this.looseW) < 1.1 || this.looseTimer > 2.6)) this.rejoin();
@@ -193,9 +195,10 @@ export class Rival {
   }
 
   // Express the free-sliding state in road terms (s along the road, offset across it).
-  projectOnRoad() {
+  // `window` is how many road samples either side of the current s to search.
+  projectOnRoad(window = 4) {
     const st = this.stage;
-    const near = st.nearestLocal(this.pos.x, this.pos.z, Math.floor(this.s / st.step), 30);
+    const near = st.nearestLocal(this.pos.x, this.pos.z, Math.floor(this.s / st.step), window);
     const p = st.samples[near.index];
     const t = st.tangents[near.index];
     const dx = this.pos.x - p.x;
@@ -311,6 +314,10 @@ export class Rival {
     this.yawKickVel += dw;
     this.s += pushX * p.tx + pushZ * p.tz;
     this.offset += -pushX * p.tz + pushZ * p.tx;
+    // move the body now too (the same displacement the new s/offset give): the next contact
+    // pair this frame must test this car where the push left it, not where it started
+    this.pos.x += pushX;
+    this.pos.z += pushZ;
   }
 
   rearWheels(out) {
