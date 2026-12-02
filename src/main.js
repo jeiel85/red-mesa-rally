@@ -15,6 +15,7 @@ import { Rival, RIVAL_DEFS } from './rivals.js';
 import { SkillChain } from './skills.js';
 import { boxContact, resolveContact } from './contact.js';
 import { clamp, lerp } from './noise.js';
+import { bestKey as recordKey, readBest, makeBest } from './records.js';
 
 // ---------------------------------------------------------------------------------------
 // Stage presets
@@ -285,6 +286,7 @@ function resetRace() {
   shake = 0;
   dust.clear();
   skills.reset();
+  stuckTime = 0;
   bestPosition = Infinity;
   finalPosition = null;
   // rolling grid: the rivals line up ahead of the player in two staggered columns
@@ -433,6 +435,22 @@ function readInput() {
   input.handbrake = !!handbrake;
 }
 
+// Bogged down in sand or wedged on a rock: the driver keeps pushing but the car doesn't move.
+// Only R / the reset button gets it out, so say so instead of leaving them revving.
+let stuckTime = 0;
+function checkStuck(dt) {
+  const pushing = input.throttle > 0.5 || input.brake > 0.5;
+  if (!pushing || physics.speed > 1.5) {
+    stuckTime = 0;
+    return;
+  }
+  stuckTime += dt;
+  if (stuckTime > 3) {
+    flash(isTouch ? 'Stuck? Tap ↺ to get back on the road' : 'Stuck? Press R to get back on the road', 2.6);
+    stuckTime = -5; // repeat every ~8 s while still stuck
+  }
+}
+
 function resetToRoad() {
   physics.reset(Math.max(progress, stage.startIndex));
   dust.clear();
@@ -484,14 +502,15 @@ function fmtDelta(d) {
   return `${sign}${Math.abs(d).toFixed(2)}`;
 }
 
-const bestKey = (def) => `rmr.best.${def.id}.${mode}`;
+const bestKey = (def) => recordKey(def.id, mode);
+const loadBest = (def) => readBest(storage.get(bestKey(def)));
 
 function buildMenu() {
   document.querySelectorAll('#mode-toggle button').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
   const list = $('stage-list');
   list.innerHTML = '';
   STAGES.forEach((def, i) => {
-    const best = storage.get(bestKey(def));
+    const best = loadBest(def);
     const b = document.createElement('button');
     b.className = 'stage-card' + (def === stageDef ? ' active' : '');
     b.innerHTML = `<span class="num">SS${i + 1}</span><span class="name">${def.name}</span><span class="sub">${def.subtitle}</span><span class="best">Best ${best ? fmt(best.time) : '—'}</span>`;
@@ -823,13 +842,14 @@ function tick(dt, render = true) {
     splitIndices.forEach((si, k) => {
       if (splitTimes[k] == null && progress >= si) {
         splitTimes[k] = raceTime;
-        const best = storage.get(bestKey(stageDef));
-        const ref = best?.splits?.[k];
+        const best = loadBest(stageDef);
+        const ref = best?.splits[k];
         flash(`SPLIT ${k + 1}  ${fmt(raceTime)}${ref != null ? `  (${fmtDelta(raceTime - ref)})` : ''}`, 2.4);
         audio.beep(880, 0.12);
       }
     });
     if (progress >= stage.finishIndex) finish();
+    else checkStuck(dt);
     if (physics.roadDist > 26) $('offroad').classList.add('show');
     else $('offroad').classList.remove('show');
   } else {
@@ -961,10 +981,9 @@ function tick(dt, render = true) {
 function finish() {
   state = 'finished';
   skills.flush();
-  const key = bestKey(stageDef);
-  const prev = storage.get(key);
+  const prev = loadBest(stageDef);
   const isBest = !prev || raceTime < prev.time;
-  if (isBest) storage.set(key, { time: raceTime, splits: splitTimes.slice() });
+  if (isBest) storage.set(bestKey(stageDef), makeBest(raceTime, splitTimes));
   if (mode === 'race') {
     finalPosition = 1 + rivals.filter((r) => r.finished).length;
     const suffix = ['th', 'st', 'nd', 'rd'][finalPosition] || 'th';
@@ -1007,8 +1026,9 @@ setTimeout(() => {
   frame();
 }, 30);
 
-// test hook for automated checks
-window.__rally = {
+// test hook for automated checks and the trailer camera: only with ?debug in the URL, so the
+// public page doesn't hand out race-state controls
+if (new URLSearchParams(location.search).has('debug')) window.__rally = {
   get state() { return state; },
   get physics() { return physics; },
   get progress() { return progress; },
